@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coin Spin</title>
+<style>
+  :root {
+    --bg:#0d1017; --card:#161b26; --line:#2a3245; --text:#e8ecf3; --dim:#8a96b0;
+    --gold:#ffd84d; --good:#7dff8a; --bad:#ff5470; --accent:#4dd2ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; background:var(--bg); color:var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display:flex; justify-content:center; padding:24px 16px; }
+  main { width:100%; max-width:460px; text-align:center; }
+  h1 { margin:0 0 4px; font-size:32px; }
+  .sub { color:var(--dim); font-size:14px; margin-bottom:18px; }
+
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 4px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { color:var(--dim); font-size:12px; }
+
+  .coin-wrap { position:relative; perspective:800px; height:190px;
+    display:flex; align-items:center; justify-content:center; }
+  .coin { width:130px; height:130px; position:relative; transform-style:preserve-3d; }
+  .face { position:absolute; inset:0; border-radius:50%; display:flex; align-items:center;
+    justify-content:center; font-size:58px; font-weight:800; color:#7a5a10;
+    backface-visibility:hidden; border:7px solid #c99a1f;
+    background:radial-gradient(circle at 35% 30%, #ffe98a, #e0b12c 70%); }
+  .tails { transform:rotateX(180deg); }
+  .edge { position:absolute; width:130px; height:12px; border-radius:6px; opacity:0;
+    background:linear-gradient(#f0c63f,#a97d12); box-shadow:0 0 24px rgba(255,216,77,.6);
+    transition:opacity .2s; }
+
+  #msg { min-height:48px; font-size:17px; margin:8px 0 14px; }
+  .good { color:var(--good); } .bad { color:var(--bad); } .gold { color:var(--gold); }
+
+  .picks { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:12px; }
+  button { font:inherit; cursor:pointer; border-radius:12px; border:2px solid var(--line);
+    background:var(--card); color:var(--text); padding:14px 6px; transition:.12s; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .pick b { display:block; font-size:24px; }
+  .pick span { font-size:12px; color:var(--dim); }
+  .pick.sel { border-color:var(--accent); background:#1b2a3a; }
+  #spin { width:100%; padding:16px; font-size:20px; font-weight:700; background:var(--accent);
+    color:#0d1017; border-color:var(--accent); }
+  #reset { margin-top:14px; padding:8px 14px; font-size:13px; color:var(--dim); }
+
+  .history { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-top:16px; min-height:28px; }
+  .chip { width:28px; height:28px; border-radius:50%; font-size:13px; font-weight:700;
+    display:flex; align-items:center; justify-content:center; color:#0d1017; }
+  .chip.win { background:var(--good); } .chip.loss { background:var(--bad); }
+  .chip.edge { background:var(--gold); }
+  .rules { color:var(--dim); font-size:12px; margin-top:16px; line-height:1.6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Coin Spin</h1>
+  <div class="sub">Pick a side, then spin the coin.</div>
+
+  <div class="stats">
+    <div class="stat"><b id="score">0</b><span>Score</span></div>
+    <div class="stat"><b id="streak">0</b><span>Streak</span></div>
+    <div class="stat"><b id="bestStreak">0</b><span>Best streak</span></div>
+    <div class="stat"><b id="best">0</b><span>High score</span></div>
+  </div>
+
+  <div class="coin-wrap">
+    <div class="coin" id="coin">
+      <div class="face heads">H</div>
+      <div class="face tails">T</div>
+    </div>
+    <div class="edge" id="edge"></div>
+  </div>
+
+  <div id="msg">Choose Heads, Tails, or Edge.</div>
+
+  <div class="picks">
+    <button class="pick" data-pick="h"><b>H</b><span>Heads</span></button>
+    <button class="pick" data-pick="t"><b>T</b><span>Tails</span></button>
+    <button class="pick" data-pick="e"><b>E</b><span>Edge (x10!)</span></button>
+  </div>
+  <button id="spin" disabled>Spin (Space)</button>
+
+  <div class="history" id="history"></div>
+
+  <div class="rules">
+    Correct guess = 10 points, and every win in a row adds +1 more (10, 11, 12...).<br>
+    Land on the edge and guess Edge = 100 points. A wrong guess resets your streak.<br>
+    Odds: Heads 48% - Tails 48% - Edge 4%<br>
+    Keys: H, T, E to pick - Space or Enter to spin
+  </div>
+  <button id="reset">Reset game</button>
+</main>
+
+<script>
+"use strict";
+const EDGE_CHANCE = 0.04;          // 4% edge, the rest split evenly
+const BASE_POINTS = 10;
+const EDGE_POINTS = 100;
+const NAMES = { h: 'HEADS', t: 'TAILS', e: 'EDGE' };
+
+const $ = id => document.getElementById(id);
+const coin = $('coin'), edgeEl = $('edge'), msg = $('msg');
+const picks = document.querySelectorAll('.pick');
+
+let choice = null, spinning = false;
+let score = 0, streak = 0, bestStreak = 0, angle = 0;
+let history = [];
+let best = 0;
+try { best = parseInt(localStorage.getItem('coinspin-best') || '0', 10) || 0; } catch (e) {}
+
+function roll() {
+  const r = Math.random();
+  if (r < EDGE_CHANCE) return 'e';
+  return r < EDGE_CHANCE + (1 - EDGE_CHANCE) / 2 ? 'h' : 't';
+}
+
+function render() {
+  $('score').textContent = score;
+  $('streak').textContent = streak;
+  $('bestStreak').textContent = bestStreak;
+  $('best').textContent = best;
+  picks.forEach(b => {
+    b.classList.toggle('sel', b.dataset.pick === choice);
+    b.disabled = spinning;
+  });
+  $('spin').disabled = spinning || !choice;
+  $('history').innerHTML = history.map(h =>
+    '<div class="chip ' + h.cls + '" title="Picked ' + NAMES[h.pick] + ', got ' + NAMES[h.result] + '">' +
+    h.result.toUpperCase() + '</div>').join('');
+}
+
+function pick(p) {
+  if (spinning) return;
+  choice = p;
+  render();
+}
+
+function spin() {
+  if (spinning || !choice) return;
+  spinning = true;
+  const guess = choice;
+  const result = roll();
+  render();
+  msg.className = '';
+  msg.textContent = 'Spinning...';
+
+  // bring the coin back from edge view, then rotate forward to the result
+  edgeEl.style.opacity = 0;
+  coin.style.opacity = 1;
+  const target = result === 'h' ? 0 : result === 't' ? 180 : 90;
+  const delta = ((target - (angle % 360)) + 360) % 360;
+  angle += 360 * 6 + delta;
+  coin.style.transition = 'transform 1.7s cubic-bezier(.2,.7,.2,1)';
+  coin.style.transform = 'rotateX(' + angle + 'deg)';
+
+  setTimeout(() => finish(guess, result), 1800);
+}
+
+function finish(guess, result) {
+  const won = guess === result;
+  if (result === 'e') { coin.style.opacity = 0; edgeEl.style.opacity = 1; }
+
+  let text, cls, chip;
+  if (won) {
+    streak++;
+    bestStreak = Math.max(bestStreak, streak);
+    const pts = result === 'e' ? EDGE_POINTS : BASE_POINTS + (streak - 1);
+    score += pts;
+    chip = result === 'e' ? 'edge' : 'win';
+    cls = result === 'e' ? 'gold' : 'good';
+    text = result === 'e'
+      ? 'INCREDIBLE! It landed on its EDGE! +' + pts + ' points'
+      : 'It landed on ' + NAMES[result] + '. +' + pts + ' points' +
+        (streak > 1 ? ' (streak x' + streak + ')' : '');
+  } else {
+    const lost = streak;
+    streak = 0;
+    chip = 'loss';
+    cls = 'bad';
+    text = 'It landed on ' + NAMES[result] + ' - you picked ' + NAMES[guess] + '.' +
+      (lost > 1 ? ' Streak of ' + lost + ' lost.' : '');
+  }
+
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem('coinspin-best', String(best)); } catch (e) {}
+  }
+  history.unshift({ pick: guess, result, cls: chip });
+  history = history.slice(0, 14);
+
+  msg.className = cls;
+  msg.textContent = text;
+  choice = null;        // pick again before every spin
+  spinning = false;
+  render();
+}
+
+function resetGame() {
+  if (spinning) return;
+  score = 0; streak = 0; bestStreak = 0; history = []; choice = null;
+  edgeEl.style.opacity = 0; coin.style.opacity = 1;
+  msg.className = '';
+  msg.textContent = 'Choose Heads, Tails, or Edge.';
+  render();
+}
+
+picks.forEach(b => b.addEventListener('click', () => pick(b.dataset.pick)));
+$('spin').addEventListener('click', spin);
+$('reset').addEventListener('click', resetGame);
+
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'h' || k === 't' || k === 'e') { pick(k); return; }
+  if (k === ' ' || k === 'enter') {
+    e.preventDefault();
+    if (document.activeElement) document.activeElement.blur();
+    spin();
+  }
+});
+
+render();
+</script>
+</body>
+</html>
